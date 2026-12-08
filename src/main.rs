@@ -1144,6 +1144,19 @@ fn execute(plan: Plan) -> Result<(), String> {
     Ok(())
 }
 
+// A standalone dot still means the current directory; a dot followed
+// by whitespace and a request is an optional natural-language prefix.
+fn natural_request(input: &str) -> &str {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix('.')
+        && rest.starts_with(char::is_whitespace)
+        && !rest.trim().is_empty()
+    {
+        return rest.trim();
+    }
+    input
+}
+
 fn run_request(
     input: &str,
     dry: bool,
@@ -1157,6 +1170,7 @@ fn run_request(
             fast::MAX_INPUT_BYTES
         ));
     }
+    let input = natural_request(input);
     let config = config::Config::load()?;
     if fast::has_multiple_steps(input) {
         if let Some(steps) = fast::parse_multi_step(input) {
@@ -1924,6 +1938,17 @@ mod tests {
     fn arbitrary_apps_cannot_reach_an_updater() {
         let intent = Intent::target(Action::UpdateApp, "Chrome");
         assert!(plan(&intent, true).is_err());
+    }
+
+    #[test]
+    fn optional_dot_prefix_preserves_paths_and_standalone_dot() {
+        assert_eq!(natural_request(". найди что жрёт память"), "найди что жрёт память");
+        assert_eq!(natural_request(".\tshow memory"), "show memory");
+        assert_eq!(natural_request("."), ".");
+        assert_eq!(natural_request("./settings"), "./settings");
+        assert_eq!(natural_request(".config"), ".config");
+        assert_eq!(natural_request("read .env"), "read .env");
+        assert_eq!(natural_request(".   "), ".   ");
     }
 
     #[test]
