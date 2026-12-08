@@ -964,7 +964,9 @@ fn slow_internet_request(lower: &str) -> bool {
         "отключается",
         "разрывается",
         "keeps disconnecting",
+        "keep disconnecting",
         "keeps dropping",
+        "keep dropping",
     ]
     .iter()
     .any(|marker| lower.contains(marker));
@@ -3421,6 +3423,17 @@ mod open_folder_tests {
         let intent = parse("включи VPN").unwrap();
         assert_eq!(intent.action, Action::OpenApp);
         assert_eq!(intent.target.as_deref(), Some("VPN"));
+    }
+
+    #[test]
+    fn vpn_disconnect_questions_are_read_only() {
+        for phrase in [
+            "почему постоянно отваливается VPN",
+            "why does my VPN keep disconnecting",
+        ] {
+            let intent = parse(phrase).expect("VPN diagnosis");
+            assert_eq!(intent.action, Action::DiagnoseNetwork, "{phrase}");
+        }
     }
 
     #[test]
