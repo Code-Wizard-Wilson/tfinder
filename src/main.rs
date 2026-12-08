@@ -7,6 +7,7 @@ mod intent;
 mod knowledge;
 mod laya;
 mod lexicon;
+mod router;
 mod system;
 mod tools;
 
