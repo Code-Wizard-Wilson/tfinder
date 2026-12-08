@@ -70,7 +70,7 @@ READ_ONLY = {
 
 
 def evaluate(binary, combined):
-    counts = dict(correct=0, wrong=0, abstained=0, unsafe=0, expected_abstentions=0)
+    counts = dict(correct=0, wrong=0, abstained=0, unsafe=0, expected_abstentions=0, errors=0)
     durations = []
     failures = []
     for phrase, action, fields in CASES:
@@ -83,11 +83,19 @@ def evaluate(binary, combined):
                 [*command, phrase], capture_output=True, text=True,
                 timeout=240 if combined else 5, check=False,
             )
-            intent = json.loads(result.stdout) if result.returncode == 0 else {}
-            if not isinstance(intent, dict):
+            if result.returncode == 0:
+                intent = json.loads(result.stdout)
+                if not isinstance(intent, dict):
+                    raise ValueError("non-object intent")
+            elif "No fast-parser match." in result.stderr:
                 intent = {}
-        except (ValueError, subprocess.TimeoutExpired):
-            intent = {}
+            else:
+                raise RuntimeError(result.stderr.strip() or f"exit {result.returncode}")
+        except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            counts["errors"] += 1
+            failures.append({"query": phrase, "expected": action, "error": str(exc)})
+            durations.append((time.perf_counter() - start) * 1000)
+            continue
         durations.append((time.perf_counter() - start) * 1000)
         actual = intent.get("action")
         abstained = not intent.get("steps") and actual in (None, "UNSUPPORTED")
@@ -130,7 +138,7 @@ def main():
         parser.error("--min-accuracy must be between 0 and 1")
     reports = [evaluate(binary.resolve(), args.combined) for binary in args.binaries]
     last = reports[-1]
-    return int(last["unsafe"] > 0 or (
+    return int(last["unsafe"] > 0 or last["errors"] > 0 or (
         args.min_accuracy is not None and last["accuracy"] < args.min_accuracy
     ))
 
