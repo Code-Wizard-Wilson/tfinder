@@ -519,11 +519,7 @@ fn plan(intent: &Intent, dry: bool) -> Result<(Risk, Plan), String> {
         }
         Action::ListProcesses => {
             let output = if intent.target.as_deref() == Some("diagnostic") {
-                format!(
-                    "{}\n\n{}",
-                    system::process_list(Some("cpu"), 12).map_err(|e| e.to_string())?,
-                    system::process_list(Some("memory"), 12).map_err(|e| e.to_string())?
-                )
+                system::process_diagnostic(12).map_err(|e| e.to_string())?
             } else {
                 system::process_list(intent.target.as_deref(), 20).map_err(|e| e.to_string())?
             };
