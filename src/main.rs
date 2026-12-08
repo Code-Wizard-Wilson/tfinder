@@ -1942,7 +1942,10 @@ mod tests {
 
     #[test]
     fn optional_dot_prefix_preserves_paths_and_standalone_dot() {
-        assert_eq!(natural_request(". найди что жрёт память"), "найди что жрёт память");
+        assert_eq!(
+            natural_request(". найди что жрёт память"),
+            "найди что жрёт память"
+        );
         assert_eq!(natural_request(".\tshow memory"), "show memory");
         assert_eq!(natural_request("."), ".");
         assert_eq!(natural_request("./settings"), "./settings");
