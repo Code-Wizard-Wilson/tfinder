@@ -506,7 +506,6 @@ fn process_ranking(text: &str) -> Option<&'static str> {
     let memory = has_any(&[
         "памят",
         "оператив",
-        "ram",
         "memory",
         "memoria",
         "mémoire",
@@ -523,7 +522,7 @@ fn process_ranking(text: &str) -> Option<&'static str> {
         "메모리",
         "الذاكرة",
         "मेमोरी",
-    ]);
+    ]) || tokens.iter().any(|token| matches!(*token, "ram" | "озу"));
     let cpu = has_any(&[
         " cpu",
         "cpu ",
@@ -573,6 +572,9 @@ fn process_ranking(text: &str) -> Option<&'static str> {
     let consumer = has_any(&[
         "жрет",
         "жрёт",
+        "жрут",
+        "сжира",
+        "отъеда",
         "ест ",
         "занимает",
         "потребляет",
@@ -954,7 +956,20 @@ fn slow_internet_request(lower: &str) -> bool {
         || lower.contains("diagnos")
         || lower.contains("диагност")
         || lower.contains("проблем");
-    internet && diagnostic
+    let vpn = lower
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|token| matches!(token, "vpn" | "впн"));
+    let vpn_symptom = [
+        "отваливается",
+        "отключается",
+        "разрывается",
+        "keeps disconnecting",
+        "keeps dropping",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker));
+    let question = lower.contains("почему") || lower.contains("why");
+    (internet && diagnostic) || (vpn && vpn_symptom && question)
 }
 
 /// Strict deterministic rules. `Ok(None)` means the request is outside the
@@ -3433,6 +3448,9 @@ mod open_folder_tests {
         for (phrase, sort) in [
             ("какой процесс занимает больше всего памяти", "memory"),
             ("что жрет оперативку", "memory"),
+            ("найди что жрёт больше памяти", "memory"),
+            ("кто сжирает озу", "memory"),
+            ("какие процессы отъедают память", "memory"),
             ("покажи процессы по памяти", "memory"),
             ("which process uses the most memory", "memory"),
             ("what is using all my RAM", "memory"),
