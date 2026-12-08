@@ -1343,7 +1343,7 @@ pub fn process_by_pid(pid: u32) -> io::Result<Option<String>> {
     Ok((!name.is_empty()).then_some(name))
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct ProcessUsage {
     pid: u32,
     cpu: f32,
@@ -1376,7 +1376,7 @@ fn parse_process_usage(value: &str) -> Vec<ProcessUsage> {
         .collect()
 }
 
-pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
+fn process_snapshot() -> io::Result<Vec<ProcessUsage>> {
     let output = command("ps", &["-axo", "pid=,pcpu=,pmem=,rss=,comm="])?;
     if !output.status.success() {
         return Err(io::Error::other("ps could not list running processes"));
@@ -1389,6 +1389,28 @@ pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
             .unwrap_or(&process.command);
         !matches!(name, "ps" | "(ps)")
     });
+    Ok(processes)
+}
+
+pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
+    format_process_list(process_snapshot()?, sort, limit)
+}
+
+pub fn process_diagnostic(limit: usize) -> io::Result<String> {
+    format_process_diagnostic(process_snapshot()?, limit)
+}
+
+fn format_process_diagnostic(processes: Vec<ProcessUsage>, limit: usize) -> io::Result<String> {
+    let cpu = format_process_list(processes.clone(), Some("cpu"), limit)?;
+    let memory = format_process_list(processes, Some("memory"), limit)?;
+    Ok(format!("{cpu}\n\n{memory}"))
+}
+
+fn format_process_list(
+    mut processes: Vec<ProcessUsage>,
+    sort: Option<&str>,
+    limit: usize,
+) -> io::Result<String> {
     if sort == Some("browser") {
         processes.retain(|process| {
             let command = process.command.to_lowercase();
@@ -1523,6 +1545,38 @@ fn vm_value(vm_stat: &str, label: &str, page_size: u64) -> Option<u64> {
     pages.checked_mul(page_size)
 }
 
+fn memory_pressure_label(value: &str) -> Option<&'static str> {
+    match value.trim() {
+        "1" => Some("Normal"),
+        "2" => Some("Warning"),
+        "4" => Some("Critical"),
+        _ => None,
+    }
+}
+
+fn swap_used(value: &str) -> Option<&str> {
+    let mut fields = value.split_whitespace();
+    while let Some(field) = fields.next() {
+        if field == "used" {
+            if fields.next()? != "=" {
+                return None;
+            }
+            return fields.next().filter(|value| {
+                let Some(unit) = value.chars().last() else {
+                    return false;
+                };
+                if !matches!(unit, 'K' | 'M' | 'G' | 'T') {
+                    return false;
+                }
+                value[..value.len() - 1]
+                    .parse::<f64>()
+                    .is_ok_and(|number| number.is_finite() && number >= 0.0)
+            });
+        }
+    }
+    None
+}
+
 pub fn memory_info() -> io::Result<String> {
     let total = checked_text("sysctl", &["-n", "hw.memsize"])?
         .parse::<u64>()
@@ -1534,7 +1588,8 @@ pub fn memory_info() -> io::Result<String> {
         .and_then(|line| line.split("page size of ").nth(1))
         .and_then(|tail| tail.split_whitespace().next())
         .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(4096);
+        .filter(|size| *size > 0)
+        .ok_or_else(|| io::Error::other("vm_stat returned an unknown page size"))?;
     let fields = [
         ("Free", "Pages free"),
         ("Active", "Pages active"),
@@ -1549,8 +1604,16 @@ pub fn memory_info() -> io::Result<String> {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let pressure = checked_text("sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])
+        .ok()
+        .and_then(|value| memory_pressure_label(&value))
+        .unwrap_or("Unavailable");
+    let swap = checked_text("sysctl", &["-n", "vm.swapusage"])
+        .ok()
+        .and_then(|value| swap_used(&value).map(str::to_owned))
+        .unwrap_or_else(|| "Unavailable".into());
     Ok(format!(
-        "Physical memory: {}\n{details}",
+        "Physical memory: {}\n{details}\nMemory pressure: {pressure}\nSwap used: {swap}",
         human_bytes(total)
     ))
 }
@@ -1999,6 +2062,35 @@ mod tests {
         assert_eq!(rows[1].rss_kib, 8192);
         assert_eq!(rows[1].command, "/Applications/Beta App");
     }
+    #[test]
+    fn process_diagnostic_ranks_one_snapshot_by_cpu_and_memory() {
+        let processes = parse_process_usage(
+            "100 80.0 1.0 1024 cpu-worker\n200 1.0 20.0 20480 memory-worker\n",
+        );
+        let report = format_process_diagnostic(processes, 1).unwrap();
+        let (cpu, memory) = report.split_once("\n\n").unwrap();
+        assert!(cpu.contains("cpu-worker"));
+        assert!(!cpu.contains("memory-worker"));
+        assert!(memory.contains("memory-worker"));
+        assert!(!memory.contains("cpu-worker"));
+    }
+
+    #[test]
+    fn memory_health_parsers_handle_unknown_and_invalid_values() {
+        assert_eq!(memory_pressure_label("1"), Some("Normal"));
+        assert_eq!(memory_pressure_label("2\n"), Some("Warning"));
+        assert_eq!(memory_pressure_label("4"), Some("Critical"));
+        assert_eq!(memory_pressure_label("8"), None);
+        assert_eq!(
+            swap_used("total = 2048.00M  used = 512.50M  free = 1535.50M"),
+            Some("512.50M")
+        );
+        assert_eq!(swap_used("used = 0.00M"), Some("0.00M"));
+        assert_eq!(swap_used("used = NaNM"), None);
+        assert_eq!(swap_used("used = -1M"), None);
+        assert_eq!(swap_used("used ="), None);
+    }
+
     #[test]
     fn formats_vm_values() {
         let vm = "Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 256.\n";
