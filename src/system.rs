@@ -1343,7 +1343,7 @@ pub fn process_by_pid(pid: u32) -> io::Result<Option<String>> {
     Ok((!name.is_empty()).then_some(name))
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct ProcessUsage {
     pid: u32,
     cpu: f32,
@@ -1376,7 +1376,7 @@ fn parse_process_usage(value: &str) -> Vec<ProcessUsage> {
         .collect()
 }
 
-pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
+fn process_snapshot() -> io::Result<Vec<ProcessUsage>> {
     let output = command("ps", &["-axo", "pid=,pcpu=,pmem=,rss=,comm="])?;
     if !output.status.success() {
         return Err(io::Error::other("ps could not list running processes"));
@@ -1389,6 +1389,28 @@ pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
             .unwrap_or(&process.command);
         !matches!(name, "ps" | "(ps)")
     });
+    Ok(processes)
+}
+
+pub fn process_list(sort: Option<&str>, limit: usize) -> io::Result<String> {
+    format_process_list(process_snapshot()?, sort, limit)
+}
+
+pub fn process_diagnostic(limit: usize) -> io::Result<String> {
+    format_process_diagnostic(process_snapshot()?, limit)
+}
+
+fn format_process_diagnostic(processes: Vec<ProcessUsage>, limit: usize) -> io::Result<String> {
+    let cpu = format_process_list(processes.clone(), Some("cpu"), limit)?;
+    let memory = format_process_list(processes, Some("memory"), limit)?;
+    Ok(format!("{cpu}\n\n{memory}"))
+}
+
+fn format_process_list(
+    mut processes: Vec<ProcessUsage>,
+    sort: Option<&str>,
+    limit: usize,
+) -> io::Result<String> {
     if sort == Some("browser") {
         processes.retain(|process| {
             let command = process.command.to_lowercase();
@@ -1999,6 +2021,19 @@ mod tests {
         assert_eq!(rows[1].rss_kib, 8192);
         assert_eq!(rows[1].command, "/Applications/Beta App");
     }
+    #[test]
+    fn process_diagnostic_ranks_one_snapshot_by_cpu_and_memory() {
+        let processes = parse_process_usage(
+            "100 80.0 1.0 1024 cpu-worker\n200 1.0 20.0 20480 memory-worker\n",
+        );
+        let report = format_process_diagnostic(processes, 1).unwrap();
+        let (cpu, memory) = report.split_once("\n\n").unwrap();
+        assert!(cpu.contains("cpu-worker"));
+        assert!(!cpu.contains("memory-worker"));
+        assert!(memory.contains("memory-worker"));
+        assert!(!memory.contains("cpu-worker"));
+    }
+
     #[test]
     fn formats_vm_values() {
         let vm = "Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 256.\n";
