@@ -2325,6 +2325,7 @@ pub fn parse_outcome(input: &str) -> Option<Parsed> {
             .or_else(|| {
                 lexicon::config_tool(&text).map(|name| Intent::target(Action::FindFile, name))
             })
+            .or_else(|| crate::router::route(&text))
             .map(Parsed::Intent),
     }
 }
