@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Toolchain
         run: |
           rustup default stable
@@ -27,8 +29,15 @@ jobs:
         run: cargo build --release --locked
       - name: Existing native intent fixtures
         run: python3 daemon/eval.py ./target/release/tf --fast-misses-only --require-perfect
+      - name: Build main as a baseline
+        if: always()
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/tf-baseline" origin/main
+          cargo build --release --locked --manifest-path "$RUNNER_TEMP/tf-baseline/Cargo.toml" --target-dir "$RUNNER_TEMP/tf-baseline-target"
       - name: Independent paraphrases and safety
-        run: python3 scripts/eval_paraphrases.py ./target/release/tf
+        if: always()
+        run: |
+          python3 scripts/eval_paraphrases.py "$RUNNER_TEMP/tf-baseline-target/release/tf" ./target/release/tf
       - name: Native latency
         if: always()
         run: |
